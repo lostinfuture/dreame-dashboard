@@ -115,7 +115,7 @@ Run the isolated container smoke test (builds an image, checks `Host` `421`, CSR
 sh scripts/smoke.sh
 ```
 
-If you build on a separate Docker host over SSH, copy `DMD_HOST=user@docker-host` into a local `.env.remote` file (ignored by Git) and run `scripts/remote.sh test`, `build`, `smoke`, or `up`.
+If you build on a separate Docker host over SSH, copy `DMD_HOST=user@docker-host` into a local `.env.remote` file (ignored by Git) and run `scripts/remote.sh test`, `build`, `smoke`, `up` (pulls and starts the GHCR release image on port `9094`), or `dev-up` / `dev-down` (runs the local `dmd:dev` image in an isolated read-only container on port `9095`, configurable via `DMD_DEV_PORT`).
 
 GitHub Actions runs `gofmt`, `go vet`, `go test -race`, `shellcheck`, `scripts/smoke.sh`, and a Trivy vulnerability scan (`HIGH,CRITICAL`, exit code 1) on pushes and pull requests. Pushes to `main` publish multi-arch (`linux/amd64`, `linux/arm64`) `edge` and `sha-<12>` images to `ghcr.io/lostinfuture/dreame-dashboard`. Pushing a semver tag (`v0.1.0` or `0.1.0`) triggers the release workflow, which publishes version tags and moves `latest`. A weekly Monday build refreshes `edge` against updated Alpine packages without moving `latest`. Optional Docker Hub publishing activates when `DOCKER_PASSWORD` is configured in repository secrets.
 

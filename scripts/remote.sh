@@ -14,9 +14,11 @@ HOST="${DMD_HOST:-}"
 DEST="${DMD_DEST:-build/dreame-dashboard}"
 REGION="${DMD_REGION:-us}"
 EMAIL="${DMD_EMAIL:-}"
+DEV_PORT="${DMD_DEV_PORT:-9095}"
+DEV_TZ="${DMD_DEV_TZ:-${TZ:-UTC}}"
 
 usage() {
-	echo "usage: DMD_HOST=user@host scripts/remote.sh {sync|test|check-refresh|verify-map|probe-writes|build|version|smoke|up|clean}" >&2
+	echo "usage: DMD_HOST=user@host scripts/remote.sh {sync|test|check-refresh|verify-map|probe-writes|build|version|smoke|up|dev-up|dev-down|clean}" >&2
 	exit 2
 }
 
@@ -89,7 +91,16 @@ smoke)
 	;;
 up)
 	sync_tree
-	remote 'mkdir -p ~/dreame-dashboard/data ~/dreame-dashboard/secrets && cp docker-compose.yml ~/dreame-dashboard/docker-compose.yml && cd ~/dreame-dashboard && if [ -f compose.gate.yml ]; then DMD_IMAGE=dmd:dev docker compose -f docker-compose.yml -f compose.gate.yml up -d; else DMD_IMAGE=dmd:dev docker compose up -d; fi'
+	remote 'mkdir -p ~/dreame-dashboard/data ~/dreame-dashboard/secrets && cp docker-compose.yml ~/dreame-dashboard/docker-compose.yml && cd ~/dreame-dashboard && if [ -f compose.gate.yml ]; then docker compose -f docker-compose.yml -f compose.gate.yml pull && docker compose -f docker-compose.yml -f compose.gate.yml up -d; else docker compose pull && docker compose up -d; fi'
+	;;
+dev-up)
+	sync_tree
+	remote "mkdir -p ~/dreame-dashboard-dev/data && cp docker-compose.dev.yml ~/dreame-dashboard-dev/docker-compose.yml && for f in tokens.json device_profile.json weather_location.json history.jsonl rollups.jsonl state.json; do if [ ! -f ~/dreame-dashboard-dev/data/\$f ] && [ -f ~/dreame-dashboard/data/\$f ]; then cp -p ~/dreame-dashboard/data/\$f ~/dreame-dashboard-dev/data/\$f; fi; done && cd ~/dreame-dashboard-dev && TZ='${DEV_TZ}' DMD_DEV_PORT='${DEV_PORT}' docker compose -p dreame-dashboard-dev up -d"
+	;;
+dev-down)
+	require_host
+	# shellcheck disable=SC2029
+	ssh "$HOST" 'if [ -f ~/dreame-dashboard-dev/docker-compose.yml ]; then cd ~/dreame-dashboard-dev && docker compose -p dreame-dashboard-dev down; fi'
 	;;
 clean)
 	require_host

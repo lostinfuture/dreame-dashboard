@@ -1,0 +1,38 @@
+# Isolated dev instance for previewing local dmd:dev builds without touching
+# production dreame-dashboard on port 9094.
+services:
+  dreame-dashboard-dev:
+    image: ${DMD_DEV_IMAGE:-dmd:dev}
+    container_name: dreame-dashboard-dev
+    restart: "no"
+    user: "${DMD_UID:-1000}:${DMD_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 15s
+    ports:
+      - "${DMD_DEV_PORT:-9095}:9094"
+    tmpfs:
+      - /run:uid=${DMD_UID:-1000},gid=${DMD_GID:-1000},mode=0700
+      - /tmp
+    environment:
+      TZ: ${TZ:-UTC}
+      DMD_REGION: ${DMD_REGION:-us}
+      DMD_POLL_INTERVAL: ${DMD_DEV_POLL_INTERVAL:-60s}
+      DMD_READ_ONLY: ${DMD_DEV_READ_ONLY:-true}
+      DMD_ENABLE_MQTT: ${DMD_ENABLE_MQTT:-false}
+    volumes:
+      - ./data:/data:Z
+    mem_limit: 128m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "/usr/bin/dmd", "healthcheck"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 5s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

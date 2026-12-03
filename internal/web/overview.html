@@ -10,40 +10,34 @@
 <div class="stack charts-col" id="history">
 <div class="history-head">
 <h2>Air history</h2>
+<div class="history-actions">
+{{if not .OutdoorLocked}}
+<form method="post" action="/admin/settings" class="outdoor-toggle">
+<input type="hidden" name="token" value="{{.Token}}">
+<input type="hidden" name="page" value="overview">
+<input type="hidden" name="span" value="{{.Span}}">
+<input type="hidden" name="show_outdoor" value="{{if .ShowOutdoor}}false{{else}}true{{end}}">
+<button class="btn btn-sm outdoor-btn{{if .ShowOutdoor}} is-on{{end}}" type="submit" aria-pressed="{{if .ShowOutdoor}}true{{else}}false{{end}}"><span class="out-swatch" aria-hidden="true"></span>Outdoor</button>
+</form>
+{{end}}
 {{template "span" .}}
 </div>
+</div>
 <div class="chart-grid{{if le (len .Charts) 1}} chart-grid-single{{end}}">
-{{range .Charts}}
-<section class="panel chart-card{{if .Compact}} chart-card-compact{{end}}" data-chart="{{.ID}}" data-title="{{.Title}}">
-<div class="chart-head">
-<div class="chart-title-wrap">
-<span class="dot dot-{{if .Zone}}{{.Zone}}{{else}}muted{{end}} chart-zone-dot"{{if not .Zone}} hidden{{end}} aria-hidden="true"></span>
-<h3{{if .NoTranslate}} translate="no"{{end}}>{{.Title}}</h3>
-</div>
-<div class="chart-head-right">
-<div class="chart-readout">
-{{range .Readouts}}<span>{{if gt (len $.Charts) 1}}{{else}}<span class="muted"{{if .NoTranslate}} translate="no"{{end}}>{{.Label}}</span> {{end}}<span class="num{{if .Zone}} val-{{.Zone}}{{end}}" data-readout="{{.Label}}">{{.Value}}</span></span>{{end}}
-<span class="muted chart-when">Now</span>
-</div>
-<button class="icon-btn chart-zoom-btn" type="button" aria-label="Zoom {{.Title}} chart" title="Zoom chart"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2h4v4M14 2l-4.5 4.5M6 14H2v-4M2 14l4.5-4.5"/></svg></button>
+{{range .Charts}}{{template "chartcard" .}}{{end}}
 </div>
 </div>
-{{if .Meaning}}<p class="chart-desc">{{.Meaning}}</p>{{end}}
-<div class="chart-wrap" tabindex="0" role="img" aria-label="{{.AriaLabel}}" title="Click to zoom">
-<div class="chart-plot{{if .Compact}} chart-plot-compact{{end}}" data-empty="{{if .EmptyChart}}1{{else}}0{{end}}">
-<p class="chart-empty"{{if not .EmptyChart}} hidden{{end}}>{{.EmptyText}}</p>
-{{range .Tracks}}<div class="track{{if .Half}} track-half{{else if $.Charts}}{{if gt (len $.Charts) 3}} track-grid{{end}}{{end}}">{{if .Label}}<span class="track-label">{{.Label}}</span>{{end}}<div class="track-y">{{range .YTicks}}<span>{{.}}</span>{{end}}</div>{{.SVG}}</div>{{end}}
+{{if .OutdoorCharts}}
+<div class="stack charts-col outdoor-section" id="outdoor-history">
+<div class="history-head">
+<h2>Outdoor air &amp; weather</h2>
+{{if .OutdoorSummary}}<span class="section-sub">{{.OutdoorSummary}}</span>{{end}}
 </div>
-<div class="chart-x">{{range .XTicks}}<span>{{.}}</span>{{end}}</div>
+<div class="chart-grid">
+{{range .OutdoorCharts}}{{template "chartcard" .}}{{end}}
 </div>
-<template class="chart-data">{{.ChartJSON}}</template>
-<div class="stats">
-{{range .Stats}}<span><span class="muted">{{.Label}}</span> <span class="num">{{.Value}}</span></span>{{end}}
 </div>
-</section>
 {{end}}
-</div>
-</div>
 </div>
 <dialog class="zoom-dialog" id="chart-zoom" aria-labelledby="zoom-title" data-ai-ready="{{if .OpenAIConfigured}}1{{else}}0{{end}}" data-ai-model="{{.OpenAIModel}}">
 <div class="zoom-surface">
@@ -110,7 +104,7 @@
 <div class="conn">
 <span class="dot dot-{{.Dot}}" aria-hidden="true"></span>
 <span class="age" id="age">{{.Age}}</span>
-{{if eq .Active "overview"}}<a class="pill pill-muted standby-pill" id="top-standby" href="/device#controls"{{if not .Standby}} hidden{{end}}>Standby</a>{{end}}
+{{if eq .Active "overview"}}<a class="pill pill-muted mode-pill" id="top-mode" href="/device#controls" title="Operation mode"{{if or .Standby (not .OpMode)}} hidden{{end}}>{{.OpMode}}</a><a class="pill pill-muted standby-pill" id="top-standby" href="/device#controls"{{if not .Standby}} hidden{{end}}>Standby</a>{{end}}
 {{if .ReadOnly}}<span class="pill">Read-only</span>{{end}}
 <a class="icon-btn gear-btn{{if ne .Active "overview"}} is-active{{end}}" href="/device" aria-label="Device and settings" title="Device &amp; settings"{{if eq .Active "device"}} aria-current="page"{{end}}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>
 </div>
@@ -138,6 +132,36 @@
 <button class="btn" type="submit">Dismiss</button>
 </form>
 </div>{{end}}
+{{end}}
+
+{{define "chartcard"}}
+<section class="panel chart-card{{if .Compact}} chart-card-compact{{end}}" data-chart="{{.ID}}" data-title="{{.Title}}">
+<div class="chart-head">
+<div class="chart-title-wrap">
+<span class="dot dot-{{if .Zone}}{{.Zone}}{{else}}muted{{end}} chart-zone-dot"{{if not .Zone}} hidden{{end}} aria-hidden="true"></span>
+<h3{{if .NoTranslate}} translate="no"{{end}}>{{.Title}}</h3>
+</div>
+<div class="chart-head-right">
+<div class="chart-readout">
+{{range .Readouts}}{{if .Outdoor}}<span class="readout-out"><span class="out-swatch" aria-hidden="true"></span><span class="muted">Out</span> <span class="num val-out" data-readout="{{.Label}}">{{.Value}}</span></span>{{else}}<span>{{if not $.Compact}}<span class="muted"{{if .NoTranslate}} translate="no"{{end}}>{{.Label}}</span> {{end}}<span class="num{{if .Zone}} val-{{.Zone}}{{end}}" data-readout="{{.Label}}">{{.Value}}</span></span>{{end}}{{end}}
+<span class="muted chart-when">Now</span>
+</div>
+<button class="icon-btn chart-zoom-btn" type="button" aria-label="Zoom {{.Title}} chart" title="Zoom chart"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2h4v4M14 2l-4.5 4.5M6 14H2v-4M2 14l4.5-4.5"/></svg></button>
+</div>
+</div>
+{{if .Meaning}}<p class="chart-desc">{{.Meaning}}</p>{{end}}
+<div class="chart-wrap" tabindex="0" role="img" aria-label="{{.AriaLabel}}" title="Click to zoom">
+<div class="chart-plot{{if .Compact}} chart-plot-compact{{end}}" data-empty="{{if .EmptyChart}}1{{else}}0{{end}}">
+<p class="chart-empty"{{if not .EmptyChart}} hidden{{end}}>{{.EmptyText}}</p>
+{{range .Tracks}}<div class="track{{if .Half}} track-half{{else if $.Compact}} track-grid{{end}}">{{if .Label}}<span class="track-label">{{.Label}}</span>{{end}}<div class="track-y">{{range .YTicks}}<span>{{.}}</span>{{end}}</div>{{.SVG}}</div>{{end}}
+</div>
+<div class="chart-x">{{range .XTicks}}<span>{{.}}</span>{{end}}</div>
+</div>
+<template class="chart-data">{{.ChartJSON}}</template>
+<div class="stats">
+{{range .Stats}}<span><span class="muted">{{.Label}}</span> <span class="num">{{.Value}}</span></span>{{end}}
+</div>
+</section>
 {{end}}
 
 {{define "span"}}

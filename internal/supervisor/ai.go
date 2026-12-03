@@ -16,6 +16,7 @@ import (
 	"dreame-dashboard/internal/filex"
 	"dreame-dashboard/internal/logx"
 	"dreame-dashboard/internal/store"
+	"dreame-dashboard/internal/weather"
 	"dreame-dashboard/internal/web"
 )
 
@@ -30,6 +31,8 @@ const (
 var validAIMetrics = map[string]bool{
 	"pm25": true, "pm10": true, "pm1": true, "aq": true,
 	"t": true, "rh": true, "hcho": true, "tvoc": true,
+	"out_aqi": true, "out_o3": true, "out_no2": true,
+	"out_dew": true, "out_wind": true, "out_precip": true,
 }
 
 var watchedMetrics = []string{"pm25", "pm10", "pm1", "aq", "t", "rh", "hcho", "tvoc"}
@@ -159,16 +162,18 @@ func (a *App) Analyze(ctx context.Context, req web.AIRequest) (ai.Report, error)
 	if scope == "daily" {
 		a.setDailyBusy(true)
 		defer a.setDailyBusy(false)
+		outdoor := a.fetchOutdoor(ctx)
 		trigger = a.dailyTrigger()
 		snap = a.captureMetricSnap()
-		input = a.buildDailyAnalyzeInput()
+		input = a.buildDailyAnalyzeInputWithOutdoor(time.Now(), outdoor)
 		if trigger != "" {
 			input.Trigger = "live change: " + trigger
 		} else {
 			input.Trigger = "hourly"
 		}
 	} else {
-		input = a.buildAnalyzeInput(scope, metric, span)
+		outdoor := a.fetchOutdoorForSpan(ctx, span)
+		input = a.buildAnalyzeInputWithOutdoor(scope, metric, span, outdoor)
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -627,11 +632,29 @@ func metricDeltaExceeded(id string, base, cur float64) bool {
 	}
 }
 
+func (a *App) fetchOutdoor(ctx context.Context) *weather.Snapshot {
+	if a.Weather == nil {
+		return nil
+	}
+	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	snap, err := a.Weather.Current(wctx)
+	if err != nil {
+		logx.Warn("weather", "outdoor context unavailable", "err", err.Error())
+		return nil
+	}
+	return &snap
+}
+
 func (a *App) buildDailyAnalyzeInput() ai.AnalyzeInput {
 	return a.buildDailyAnalyzeInputAt(time.Now())
 }
 
 func (a *App) buildDailyAnalyzeInputAt(now time.Time) ai.AnalyzeInput {
+	return a.buildDailyAnalyzeInputWithOutdoor(now, nil)
+}
+
+func (a *App) buildDailyAnalyzeInputWithOutdoor(now time.Time, outdoor *weather.Snapshot) ai.AnalyzeInput {
 	loc := a.Cfg.Location
 	if loc == nil {
 		loc = time.UTC
@@ -747,18 +770,20 @@ func (a *App) buildDailyAnalyzeInputAt(now time.Time) ai.AnalyzeInput {
 	}
 
 	return ai.AnalyzeInput{
-		Scope:       "daily",
-		Span:        "24h",
-		Granularity: "1h",
-		CurrentTime: now.In(loc).Format("2006-01-02 15:04 MST"),
-		DeviceName:  nameOr(st.Device.Name),
-		PowerState:  powerState,
-		Mode:        mode,
-		Fan:         fan,
-		HEPA:        hepa,
-		TempUnit:    tempUnit,
-		Metrics:     metrics,
-		GeneratedAt: now,
+		Scope:        "daily",
+		Span:         "24h",
+		Granularity:  "1h",
+		CurrentTime:  now.In(loc).Format("2006-01-02 15:04 MST"),
+		DeviceName:   nameOr(st.Device.Name),
+		PowerState:   powerState,
+		Mode:         mode,
+		Fan:          fan,
+		HEPA:         hepa,
+		TempUnit:     tempUnit,
+		Metrics:      metrics,
+		Outdoor:      buildOutdoorContext(outdoor, from, now, loc, tempUnit),
+		Correlations: computeCorrelations(props, standbyOff, hourly, outdoor, tempUnit),
+		GeneratedAt:  now,
 	}
 }
 
@@ -787,13 +812,22 @@ func deviceContext(props map[string]store.PropSnap) (powerState, mode, fan, hepa
 }
 
 func (a *App) buildAnalyzeInput(scope, metric, span string) ai.AnalyzeInput {
+	return a.buildAnalyzeInputWithOutdoor(scope, metric, span, nil)
+}
+
+func (a *App) buildAnalyzeInputWithOutdoor(scope, metric, span string, outdoor *weather.Snapshot) ai.AnalyzeInput {
 	now := time.Now()
 	loc := a.Cfg.Location
 	if loc == nil {
 		loc = time.UTC
 	}
 	tempUnit, _ := a.tempMeta()
-	charts := a.allCharts(span, tempUnit)
+	var chartOut *weather.Snapshot
+	if strings.HasPrefix(metric, "out_") {
+		chartOut = outdoor
+	}
+	charts := a.allChartsWithOutdoor(span, tempUnit, chartOut)
+	hourly := a.Store.HourlySeries(now.Add(-24*time.Hour), now, watchedMetrics)
 
 	a.Store.Lock()
 	st := *a.Store.State()
@@ -804,6 +838,9 @@ func (a *App) buildAnalyzeInput(scope, metric, span string) ai.AnalyzeInput {
 	a.Store.Unlock()
 
 	powerState, mode, fan, hepa := deviceContext(props)
+	standbyOff := propHas(props, "2.1") && propInt(props, "2.1") == 2 &&
+		(!propHas(props, "3.3") || propF(props, "3.3") == 0) &&
+		(!propHas(props, "3.2") || propF(props, "3.2") == 0)
 
 	maxPts := 12
 	if scope == "metric" {
@@ -822,18 +859,20 @@ func (a *App) buildAnalyzeInput(scope, metric, span string) ai.AnalyzeInput {
 		metrics = append(metrics, mi)
 	}
 	return ai.AnalyzeInput{
-		Scope:       scope,
-		Metric:      metric,
-		Span:        span,
-		CurrentTime: now.In(loc).Format("2006-01-02 15:04 MST"),
-		DeviceName:  nameOr(st.Device.Name),
-		PowerState:  powerState,
-		Mode:        mode,
-		Fan:         fan,
-		HEPA:        hepa,
-		TempUnit:    tempUnit,
-		Metrics:     metrics,
-		GeneratedAt: now,
+		Scope:        scope,
+		Metric:       metric,
+		Span:         span,
+		CurrentTime:  now.In(loc).Format("2006-01-02 15:04 MST"),
+		DeviceName:   nameOr(st.Device.Name),
+		PowerState:   powerState,
+		Mode:         mode,
+		Fan:          fan,
+		HEPA:         hepa,
+		TempUnit:     tempUnit,
+		Metrics:      metrics,
+		Outdoor:      buildOutdoorContext(outdoor, now.Add(-24*time.Hour), now, loc, tempUnit),
+		Correlations: computeCorrelations(props, standbyOff, hourly, outdoor, tempUnit),
+		GeneratedAt:  now,
 	}
 }
 

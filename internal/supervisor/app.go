@@ -18,6 +18,7 @@ import (
 	"dreame-dashboard/internal/config"
 	"dreame-dashboard/internal/dreame"
 	"dreame-dashboard/internal/store"
+	"dreame-dashboard/internal/weather"
 	"dreame-dashboard/internal/web"
 )
 
@@ -28,11 +29,12 @@ type App struct {
 	Auth  *dreame.Manager
 	Cloud Cloud
 
-	Poller *Poller
-	Worker *Worker
-	Hub    *Hub
-	AIKeys *ai.KeyStore
-	AI     *ai.Client
+	Poller  *Poller
+	Worker  *Worker
+	Hub     *Hub
+	AIKeys  *ai.KeyStore
+	AI      *ai.Client
+	Weather *weather.Client
 
 	prof           *dreame.Profile
 	profMu         sync.RWMutex
@@ -71,10 +73,20 @@ func NewApp(cfg config.Config, st *store.Store, auth *dreame.Manager, cloud Clou
 	if loaded, err := dreame.LoadProfile(cfg.DataDir); err == nil {
 		*prof = loaded
 	}
+	var weatherClient *weather.Client
+	if cfg.WeatherEnabled {
+		weatherClient = weather.NewClient(weather.Options{
+			DataDir:      cfg.DataDir,
+			ManualCoords: cfg.WeatherCoords,
+			Lat:          cfg.WeatherLat,
+			Lon:          cfg.WeatherLon,
+		})
+	}
 	app := &App{
 		Cfg: cfg, Store: st, Auth: auth, Cloud: cloud, Hub: hub, prof: prof,
 		AIKeys:  ai.NewKeyStore(cfg.DataDir, cfg.OpenAIKey, cfg.OpenAIModel),
 		AI:      &ai.Client{},
+		Weather: weatherClient,
 		aiCache: map[string]ai.Report{},
 		wake:    make(chan struct{}, 1),
 		aiWake:  make(chan struct{}, 1),
@@ -158,6 +170,7 @@ func (a *App) Page(name string, q url.Values) web.Snapshot {
 	ro, locked, roSrc := a.readOnlyMeta()
 	temp, tempSrc := a.tempMeta()
 	poll, pollSrc := a.pollMeta()
+	showOut, outLocked, outSrc := a.showOutdoorMeta()
 	var aiStatus ai.KeyStatus
 	if a.AIKeys != nil {
 		aiStatus = a.AIKeys.Status()
@@ -223,6 +236,7 @@ func (a *App) Page(name string, q url.Values) web.Snapshot {
 		OTADescription: st.OTA.Description,
 		OTAChecked:     whenText(st.OTA.CheckedAt, now, loc),
 		PollSeconds:    int(poll / time.Second), PollSource: pollSrc, HasOverrides: st.Overrides.HasAny(),
+		ShowOutdoor: showOut, OutdoorSource: outSrc, OutdoorLocked: outLocked,
 		OpenAIConfigured: aiStatus.Configured, OpenAISaved: aiStatus.Saved,
 		OpenAIEnvLocked: aiStatus.EnvLocked, OpenAIHint: aiStatus.Hint,
 		OpenAIModel: aiStatus.Model, OpenAISource: aiStatus.Source,
@@ -254,7 +268,12 @@ func (a *App) Page(name string, q url.Values) web.Snapshot {
 		s.Props = propRows(prof, props, now)
 	}
 	if name == "overview" || name == "" {
-		s.Charts = a.allCharts(span, temp)
+		var outSnap *weather.Snapshot
+		if showOut {
+			outSnap = a.fetchOutdoorForSpan(a.runCtx, span)
+			s.OutdoorSummary = outdoorSummaryLine(outSnap, temp)
+		}
+		s.Charts = a.allChartsWithOutdoor(span, temp, outSnap)
 		for _, ch := range s.Charts {
 			if ch.ID == metric {
 				s.Series = ch.Series
@@ -622,6 +641,10 @@ func (a *App) Settings(_ context.Context, f web.SettingsForm) error {
 		on := f.ReadOnly == "true" || f.ReadOnly == "1"
 		st.Overrides.ReadOnly = &on
 	}
+	if f.ShowOutdoor != "" && (a.Cfg.WeatherEnabled || a.Weather != nil) {
+		on := f.ShowOutdoor == "true" || f.ShowOutdoor == "1"
+		st.Overrides.ShowOutdoor = &on
+	}
 	return a.Store.SaveState()
 }
 
@@ -835,7 +858,23 @@ func (a *App) tempMeta() (string, string) {
 	return "C", "env"
 }
 
+func (a *App) showOutdoorMeta() (bool, bool, string) {
+	if !a.Cfg.WeatherEnabled && a.Weather == nil {
+		return false, true, "env"
+	}
+	a.Store.Lock()
+	defer a.Store.Unlock()
+	if a.Store.State().Overrides.ShowOutdoor != nil {
+		return *a.Store.State().Overrides.ShowOutdoor, false, "saved"
+	}
+	return false, false, "env"
+}
+
 func (a *App) allCharts(span, unit string) []web.ChartGroup {
+	return a.allChartsWithOutdoor(span, unit, nil)
+}
+
+func (a *App) allChartsWithOutdoor(span, unit string, out *weather.Snapshot) []web.ChartGroup {
 	gap := 3 * a.pollInterval()
 	now := time.Now()
 	hist := a.Store.HistoryMulti(now, span, []string{"pm25", "pm10", "pm1", "aq", "t", "rh", "hcho", "tvoc"}, gap)
@@ -856,7 +895,7 @@ func (a *App) allCharts(span, unit string) []web.ChartGroup {
 	if unit == "F" {
 		tu = "°F"
 	}
-	return []web.ChartGroup{
+	indoor := []web.ChartGroup{
 		one("pm25", "PM2.5", "series-a", "µg/m³"),
 		one("pm10", "PM10", "series-2", "µg/m³"),
 		one("pm1", "PM1", "series-3", "µg/m³"),
@@ -866,6 +905,10 @@ func (a *App) allCharts(span, unit string) []web.ChartGroup {
 		one("hcho", "HCHO", "series-a", "mg/m³"),
 		one("tvoc", "TVOC", "series-2", "µg/m³"),
 	}
+	if out != nil {
+		return attachOutdoorCharts(indoor, out, now, span, unit)
+	}
+	return indoor
 }
 
 func scaleSamples(in []web.Sample, factor float64) []web.Sample {

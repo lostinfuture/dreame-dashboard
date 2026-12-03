@@ -8,13 +8,13 @@ Do not forward port `9094` on your router. The interface has no login password u
 
 ## What it shows and controls
 
-The Overview page (`/`) displays current PM2.5, air quality status (or Standby when the unit is off), and live readouts for PM1, PM2.5, PM10, HCHO, TVOC, temperature, and relative humidity. Below the summary are eight individual metric charts with `6h`, `24h`, `7d`, and `30d` spans, hover scrubbing, and a zoom dialog. All pages receive live updates over Server-Sent Events (`/events`).
+The Overview page (`/`) displays current PM2.5, air quality status (or Standby when the unit is off), and live readouts for PM1, PM2.5, PM10, HCHO, TVOC, temperature, and relative humidity. Below the summary are eight individual metric charts with `6h`, `24h`, `7d`, and `30d` spans, hover scrubbing, and a zoom dialog. An **Outdoor** toggle next to the span switcher (and in `/device`) overlays local outdoor Open-Meteo curves onto the correlating indoor charts (PM2.5, PM10, temperature, and humidity) and adds six outdoor-only charts below (US AQI, ozone, NO₂, dew point, wind speed, and precipitation). All pages receive live updates over Server-Sent Events (`/events`).
 
 The Device page (`/device`) shows remaining HEPA and activated carbon filter life (percentage and days left), hardware identity, Wi-Fi and LAN telemetry, firmware version and cloud OTA update checks, runtime settings, and device controls. Supported PM20 controls are Power (Working/Standby), Mode (`AI`, `Comfort`, `Custom`, `Pet`), Fan speed (`1` to `10`), Oscillation (`Off`, `45°`, `90°`, `180°`), Heater (`Off` or `18` to `40 °C`), Follow motion, Nearby power-on, and Continuous monitoring. Every device write uses a two-step confirmation bar and checks the expected previous value before sending.
 
 The Activity page (`/activity`) keeps a searchable log of issued commands, state changes, and sync errors for the last `1`, `7`, or `30` days.
 
-Optional OpenAI integration adds hourly 24-hour summaries on `/` and on-demand per-metric reports inside the chart zoom dialog. You can supply an OpenAI API key through `DMD_OPENAI_API_KEY_FILE` or save one in `/device`, where it is stored encrypted at rest with AES-256-GCM.
+Optional OpenAI integration adds hourly 24-hour summaries on `/` and on-demand per-metric reports inside the chart zoom dialog. When enabled, `dmd` fetches local outdoor weather and outdoor air quality from [Open-Meteo](https://open-meteo.com/en/docs) and computes indoor-to-outdoor and cross-metric correlations (such as heating-driven drying, indoor-to-outdoor PM2.5 ratios, and hourly co-movement) to blend into the summary. Approximate coordinates resolve via `ip-api.com` once on first run and refresh only when the public IP changes (stored as a SHA-256 IP hash in `/data/weather_location.json`, mode `0600`), or you can pin coordinates with `DMD_WEATHER_LAT` and `DMD_WEATHER_LON`. You can supply an OpenAI API key through `DMD_OPENAI_API_KEY_FILE` or save one in `/device`, where it is stored encrypted at rest with AES-256-GCM.
 
 ## Quick start
 
@@ -78,6 +78,9 @@ Unknown `DMD_*` environment variables stop the process at startup so typos do no
 | `DMD_BASIC_PASSWORD_FILE` | empty | Path to HTTP Basic auth password file |
 | `DMD_OPENAI_API_KEY_FILE` | empty | Path to OpenAI API key file; locks the UI key input when set |
 | `DMD_OPENAI_MODEL` | empty | Default OpenAI model (`gpt-4.1-mini`, `gpt-4.1`, `gpt-4o-mini`, `gpt-4o`, `o4-mini`) |
+| `DMD_WEATHER_ENABLED` | `true` | Fetch Open-Meteo outdoor weather and air quality for AI summaries |
+| `DMD_WEATHER_LAT` | empty | Fixed latitude (`-90` to `90`); skips IP geolocation when paired with `DMD_WEATHER_LON` |
+| `DMD_WEATHER_LON` | empty | Fixed longitude (`-180` to `180`); requires `DMD_WEATHER_LAT` |
 | `DMD_LOG_LEVEL` | `info` | Structured log level (`info` or `debug`) |
 
 ## CLI subcommands

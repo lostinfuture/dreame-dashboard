@@ -128,6 +128,17 @@
 {{if .ReadOnlyLocked}}<p class="note">Locked to read-only by DMD_READ_ONLY=true.</p>{{end}}
 </div>
 </form>
+<form method="post" action="/admin/settings">
+<input type="hidden" name="token" value="{{.Token}}">
+<div class="control">
+<div class="control-head"><div class="control-label">Outdoor charts</div>{{if eq .OutdoorSource "saved"}}<p class="note">Source saved</p>{{end}}</div>
+<div class="segmented">
+<button type="submit" name="show_outdoor" value="false" data-busy="Saving…" aria-pressed="{{if .ShowOutdoor}}false{{else}}true{{end}}" {{if .OutdoorLocked}}disabled{{end}}>Off</button>
+<button type="submit" name="show_outdoor" value="true" data-busy="Saving…" aria-pressed="{{if .ShowOutdoor}}true{{else}}false{{end}}" {{if .OutdoorLocked}}disabled{{end}}>On</button>
+</div>
+{{if .OutdoorLocked}}<p class="note">Disabled by DMD_WEATHER_ENABLED=false.</p>{{end}}
+</div>
+</form>
 {{if .HasOverrides}}
 <div class="actions">
 <form method="post" action="/admin/settings">

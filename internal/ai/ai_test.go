@@ -121,12 +121,25 @@ func TestClientAnalyzeMetricAndGeneral(t *testing.T) {
 	if _, hasMax := gotBody["max_completion_tokens"]; !hasMax {
 		t.Fatalf("o4-mini should set max_completion_tokens: %+v", gotBody)
 	}
-	// Daily hourly summary scope stamps DailyPromptVersion and requests a compact paragraph.
-	repDaily, err := c.Analyze(context.Background(), "sk-test-1234567890abcdef", "gpt-4.1", AnalyzeInput{Scope: "daily", Span: "24h", Granularity: "1h"})
+	// Daily hourly summary scope stamps DailyPromptVersion and carries outdoor + correlation context.
+	repDaily, err := c.Analyze(context.Background(), "sk-test-1234567890abcdef", "gpt-4.1", AnalyzeInput{
+		Scope:       "daily",
+		Span:        "24h",
+		Granularity: "1h",
+		Outdoor:     &OutdoorContext{Location: "Toronto, Ontario", Condition: "Overcast", Temp: "1 °C", Humidity: "78%", PM25: "11 µg/m³", USAQI: "46", AQICategory: "Good"},
+		Correlations: []Correlation{
+			{Kind: "particles", Pair: "Indoor vs outdoor PM2.5", Observation: "Indoor PM2.5 is 91% lower than outdoors."},
+		},
+	})
 	if err != nil || repDaily.Scope != "daily" || repDaily.Span != "24h" || repDaily.Version != DailyPromptVersion {
 		t.Fatalf("daily rep=%+v err=%v", repDaily, err)
 	}
 	if maxTok, ok := gotBody["max_tokens"].(float64); !ok || maxTok < 200 || maxTok > 400 {
 		t.Fatalf("expected compact max_tokens for daily summary: %+v", gotBody)
+	}
+	if msgs, ok := gotBody["messages"].([]any); !ok || len(msgs) < 2 {
+		t.Fatalf("unexpected messages: %+v", gotBody["messages"])
+	} else if umsg, _ := msgs[1].(map[string]any); !strings.Contains(umsg["content"].(string), `"Toronto, Ontario"`) || !strings.Contains(umsg["content"].(string), `"correlations"`) {
+		t.Fatalf("expected outdoor and correlations in user prompt: %v", umsg["content"])
 	}
 }

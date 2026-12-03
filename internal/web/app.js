@@ -382,6 +382,11 @@
     }
     var dot = document.querySelector(".conn .dot");
     if (dot && s.dot) dot.className = "dot dot-" + s.dot;
+    var topMode = document.getElementById("top-mode");
+    if (topMode) {
+      topMode.textContent = s.op_mode || "";
+      topMode.hidden = !!s.standby || !s.op_mode;
+    }
     var topStandby = document.getElementById("top-standby");
     if (topStandby) topStandby.hidden = !s.standby;
     var powerPill = document.getElementById("power-state-pill");

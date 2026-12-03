@@ -313,6 +313,46 @@ func TestOverviewStandbyChartsAndPill(t *testing.T) {
 	if !strings.Contains(string(workHTML), `id="top-standby" href="/device#controls" hidden>Standby</a>`) {
 		t.Fatal("topbar standby pill should be hidden when working")
 	}
+	if !strings.Contains(string(workHTML), `id="top-mode" href="/device#controls" title="Operation mode" hidden></a>`) {
+		t.Fatal("topbar mode pill should be hidden when mode is unknown")
+	}
+
+	// Working state with known mode shows the operation mode pill and includes op_mode in StateJSON.
+	workSnap.ModeKnown = true
+	workSnap.Mode = 0
+	modeHTML, err := RenderHTML(workSnap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(modeHTML), `id="top-mode" href="/device#controls" title="Operation mode">AI mode</a>`) {
+		t.Fatalf("expected visible AI mode pill in overview topbar")
+	}
+	modeJSON := string(StateJSON(workSnap))
+	if !strings.Contains(modeJSON, `"op_mode":"AI mode"`) {
+		t.Fatalf("StateJSON missing op_mode: %s", modeJSON)
+	}
+
+	// Standby hides the operation mode pill even when ModeKnown is true.
+	standbyModeSnap := workSnap
+	standbyModeSnap.Power = 2
+	standbyModeHTML, err := RenderHTML(standbyModeSnap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(standbyModeHTML), `id="top-mode" href="/device#controls" title="Operation mode" hidden></a>`) {
+		t.Fatalf("expected hidden mode pill in standby")
+	}
+
+	// Device page should not include the overview mode pill.
+	devSnap := workSnap
+	devSnap.Page = "device"
+	devHTML, err := RenderHTML(devSnap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(devHTML), `id="top-mode"`) {
+		t.Fatal("device topbar should not render overview mode pill")
+	}
 }
 
 func TestDeviceOTAPanelAndConfirm(t *testing.T) {

@@ -174,8 +174,9 @@ p { margin: 0; text-wrap: pretty; }
 .tab.is-current { color: var(--ink); border-bottom-color: var(--ink); font-weight: 560; }
 
 .conn { display: flex; align-items: center; gap: 0.5rem; font-size: var(--fs-small); color: var(--muted); }
-a.standby-pill { text-decoration: none; }
-a.standby-pill:hover, a.standby-pill:focus-visible { color: var(--ink); border-color: var(--control); }
+a.standby-pill, a.mode-pill { text-decoration: none; white-space: nowrap; }
+a.standby-pill:hover, a.standby-pill:focus-visible,
+a.mode-pill:hover, a.mode-pill:focus-visible { color: var(--ink); border-color: var(--control); }
 .gear-btn {
   width: 2rem;
   height: 2rem;
@@ -447,6 +448,39 @@ a.standby-pill:hover, a.standby-pill:focus-visible { color: var(--ink); border-c
   align-items: center;
   gap: 0.5rem;
 }
+.outdoor-toggle { margin: 0; }
+.outdoor-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: calc(2.25rem + 4px);
+  padding: 0.2rem 0.7rem;
+  border-radius: 7px;
+  border-color: var(--control);
+  background: var(--ground);
+  color: var(--muted);
+}
+.outdoor-btn:hover, .outdoor-btn:focus-visible { color: var(--ink); border-color: var(--control); background: var(--raised); }
+.outdoor-btn.is-on {
+  background: var(--raised);
+  color: var(--ink);
+  border-color: var(--series-2);
+}
+.out-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 0;
+  border-top: 2px dashed var(--series-2);
+  flex: 0 0 auto;
+}
+.readout-out {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.val-out { color: var(--series-2); }
+.outdoor-section { margin-top: 0.25rem; }
+.section-sub { font-size: var(--fs-small); color: var(--muted); }
 .chart-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -576,6 +610,7 @@ a.standby-pill:hover, a.standby-pill:focus-visible { color: var(--ink); border-c
 .chart-svg .series-a, .chart-svg .ok { stroke: var(--ok); }
 .chart-svg .series-2 { stroke: var(--series-2); }
 .chart-svg .series-3 { stroke: var(--series-3); }
+.chart-svg .series-outdoor { stroke: var(--series-2); stroke-width: 1.75px; stroke-dasharray: 4 3; stroke-opacity: 0.88; }
 .chart-svg .series-band { fill: none; }
 .chart-svg .threshold-line { stroke-width: 1px; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; pointer-events: none; }
 .chart-svg .threshold-warn { stroke: var(--warn); stroke-opacity: 0.44; }

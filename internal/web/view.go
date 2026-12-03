@@ -29,20 +29,22 @@ type Sample struct {
 
 // Series is one chart line.
 type Series struct {
-	Name   string
-	Unit   string
-	Class  string
-	Fill   bool
-	Points []Sample
+	Name      string
+	Unit      string
+	Class     string
+	Fill      bool
+	FloorZero bool
+	Points    []Sample
 }
 
 // ChartGroup is one metric panel's raw series data.
 type ChartGroup struct {
-	ID      string
-	Title   string
-	Overlay bool
-	Bands   *Bands
-	Series  []Series
+	ID          string
+	Title       string
+	Overlay     bool
+	OutdoorOnly bool
+	Bands       *Bands
+	Series      []Series
 }
 
 // ChartCard is one rendered chart panel on the overview page.
@@ -52,6 +54,7 @@ type ChartCard struct {
 	Meaning     string
 	NoTranslate bool
 	Overlay     bool
+	OutdoorOnly bool
 	Compact     bool
 	Zone        string
 	AriaLabel   string
@@ -194,6 +197,10 @@ type Snapshot struct {
 	OTAChecked                string
 	PollSeconds               int
 	PollSource                string
+	ShowOutdoor               bool
+	OutdoorSource             string
+	OutdoorLocked             bool
+	OutdoorSummary            string
 	HasOverrides              bool
 	OpenAIConfigured          bool
 	OpenAISaved               bool
@@ -281,6 +288,7 @@ type Readout struct {
 	Label       string
 	Value       string
 	Zone        string
+	Outdoor     bool
 	NoTranslate bool
 }
 
@@ -344,11 +352,17 @@ type Page struct {
 	PowerState       string
 	PowerStateClass  string
 	Standby          bool
+	OpMode           string
 	Groups           []Group
 	Confirm          *Confirm
 	Metric           string
 	Span             string
 	Charts           []ChartCard
+	OutdoorCharts    []ChartCard
+	ShowOutdoor      bool
+	OutdoorSource    string
+	OutdoorLocked    bool
+	OutdoorSummary   string
 	Tracks           []Track
 	XTicks           []string
 	Stats            []Stat
@@ -459,7 +473,7 @@ func StateJSON(s Snapshot) []byte {
 		"carbon_text": p.CarbonText, "carbon_label": p.CarbonLabel,
 		"power_label": p.PowerLabel, "power_stage": p.PowerStage, "power_off": p.PowerOff, "power_text": p.PowerText,
 		"power_old": p.PowerOld, "power_verb": p.PowerVerb,
-		"power_state": p.PowerState, "power_state_class": p.PowerStateClass, "standby": p.Standby, "write_reason": p.WriteReason,
+		"power_state": p.PowerState, "power_state_class": p.PowerStateClass, "standby": p.Standby, "op_mode": p.OpMode, "write_reason": p.WriteReason,
 		"sensors": sensors, "controls": controls, "fan": fan, "heater": heater,
 	})
 	if err != nil {
@@ -573,6 +587,8 @@ func Build(s Snapshot) Page {
 		TempUnit: s.TempUnit, TempSource: sourceLabel(s.TempSource),
 		ReadOnlyOn: s.ReadOnly, ReadOnlySource: sourceLabel(s.ReadOnlySource),
 		ReadOnlyLocked: s.ReadOnlyLocked, HasOverrides: s.HasOverrides,
+		ShowOutdoor: s.ShowOutdoor, OutdoorSource: sourceLabel(s.OutdoorSource),
+		OutdoorLocked: s.OutdoorLocked, OutdoorSummary: s.OutdoorSummary,
 		OpenAIConfigured: s.OpenAIConfigured, OpenAISaved: s.OpenAISaved,
 		OpenAIEnvLocked: s.OpenAIEnvLocked, OpenAIHint: s.OpenAIHint,
 		OpenAIModel: ai.NormalizeModel(s.OpenAIModel), OpenAISource: s.OpenAISource,
@@ -624,7 +640,13 @@ func fillOverview(p *Page, s Snapshot) {
 	p.Sentence = sentence(s, label)
 	p.Sensors = sensorPairs(s)
 	fillDeviceControls(p, s)
-	p.Charts = chartCards(s)
+	for _, c := range chartCards(s) {
+		if c.OutdoorOnly {
+			p.OutdoorCharts = append(p.OutdoorCharts, c)
+		} else {
+			p.Charts = append(p.Charts, c)
+		}
+	}
 	if len(p.Charts) > 0 {
 		p.Tracks = p.Charts[0].Tracks
 		p.XTicks = p.Charts[0].XTicks
@@ -735,6 +757,9 @@ func fillDeviceControls(p *Page, s Snapshot) {
 	p.PowerActionOK = s.PowerActionOK
 	p.PowerOff = !s.WritesOK || !s.PowerKnown || !s.PowerActionOK
 	p.Standby = s.PowerKnown && s.Power == 2
+	if s.ModeKnown && !p.Standby {
+		p.OpMode = modeName(s.Mode) + " mode"
+	}
 	if s.PowerKnown {
 		if s.Power == 2 {
 			p.PowerState = "Standby"
@@ -1605,7 +1630,7 @@ func metricTitle(id string) string {
 }
 
 func isTechnicalLabel(s string) bool {
-	return s == "PM2.5" || s == "PM10" || s == "PM1" || s == "HCHO" || s == "TVOC"
+	return s == "PM2.5" || s == "PM10" || s == "PM1" || s == "HCHO" || s == "TVOC" || s == "NO₂" || s == "US AQI"
 }
 
 func seriesColorVar(class string) string {
@@ -1666,8 +1691,9 @@ func buildChartCard(g ChartGroup, s Snapshot, compact bool) (ChartCard, map[stri
 		unit = g.Series[0].Unit
 		color = seriesColorVar(g.Series[0].Class)
 	}
+	hasOutdoorOverlay := overlay && len(g.Series) == 2 && g.Series[1].Class == "series-outdoor"
 	bands := g.Bands
-	if bands == nil && !overlay && len(g.Series) == 1 {
+	if bands == nil && ((!overlay && len(g.Series) == 1) || hasOutdoorOverlay) {
 		bands = BandsFor(id, unit)
 	}
 	var tracks []Track
@@ -1685,16 +1711,36 @@ func buildChartCard(g ChartGroup, s Snapshot, compact bool) (ChartCard, map[stri
 			}
 			seriesPts = append(seriesPts, vals)
 		}
-		minX, maxX, minY, maxY, ok := dataBounds(all)
-		var projs [][]Pt
-		if ok {
-			for _, vals := range seriesPts {
-				projs = append(projs, projectOnto(vals, 640, h, 8, minX, maxX, minY, maxY))
-			}
-		}
 		fillID := fmt.Sprintf("fill-%s-0", id)
-		svg := svgOverlay(g.Series, projs, fillID, h)
-		tracks = []Track{{SVG: svg, YTicks: YTicks(ys), Label: "µg/m³"}}
+		if bands != nil {
+			minY, maxY := defaultBandRange(bands)
+			var projs [][]Pt
+			if minX, maxX, bMinY, bMaxY, ok := bandBounds(all, bands); ok {
+				minY, maxY = bMinY, bMaxY
+				for _, vals := range seriesPts {
+					projs = append(projs, projectOnto(vals, 640, h, 8, minX, maxX, minY, maxY))
+				}
+			}
+			strokeID := fmt.Sprintf("stroke-%s-0", id)
+			stops := gradientStops(minY, maxY, h, 8, bands)
+			marks := bandThresholds(bands, minY, maxY)
+			tickCount := 4
+			if compact {
+				tickCount = 3
+			}
+			svg := svgBandOverlay(g.Series, projs, fillID, strokeID, h, minY, maxY, stops, marks, bands.TwoSided)
+			tracks = []Track{{SVG: svg, YTicks: yTicksBounds(minY, maxY, tickCount)}}
+		} else {
+			minX, maxX, minY, maxY, ok := dataBounds(all)
+			var projs [][]Pt
+			if ok {
+				for _, vals := range seriesPts {
+					projs = append(projs, projectOnto(vals, 640, h, 8, minX, maxX, minY, maxY))
+				}
+			}
+			svg := svgOverlay(g.Series, projs, fillID, h)
+			tracks = []Track{{SVG: svg, YTicks: YTicks(ys), Label: "µg/m³"}}
+		}
 	} else {
 		var allX []Pt
 		for _, ser := range g.Series {
@@ -1742,6 +1788,20 @@ func buildChartCard(g ChartGroup, s Snapshot, compact bool) (ChartCard, map[stri
 					Half:   half,
 					Label:  label,
 				})
+			} else if ser.FloorZero {
+				minY, maxY := 0.0, 1.0
+				var proj []Pt
+				if hasX && len(vals) > 0 {
+					rawMax := vals[0].Y
+					for _, p := range vals {
+						if p.Y > rawMax {
+							rawMax = p.Y
+						}
+					}
+					maxY = niceTop(math.Max(rawMax*1.1, 1))
+					proj = projectOnto(vals, 640, h, 8, minX, maxX, minY, maxY)
+				}
+				tracks = append(tracks, Track{SVG: svgOne(proj, ser, fillID, h), YTicks: yTicksBounds(minY, maxY, tickCount), Half: half, Label: label})
 			} else {
 				var proj []Pt
 				if hasX && len(vals) > 0 {
@@ -1777,7 +1837,11 @@ func buildChartCard(g ChartGroup, s Snapshot, compact bool) (ChartCard, map[stri
 			}
 			pts = append(pts, item)
 		}
-		seriesPayload = append(seriesPayload, map[string]any{"name": ser.Name, "unit": ser.Unit, "class": ser.Class, "fill": ser.Fill, "points": pts})
+		entry := map[string]any{"name": ser.Name, "unit": ser.Unit, "class": ser.Class, "fill": ser.Fill, "points": pts}
+		if ser.FloorZero {
+			entry["floor_zero"] = true
+		}
+		seriesPayload = append(seriesPayload, entry)
 	}
 	tracksPayload := make([]map[string]any, 0, len(tracks))
 	for _, tr := range tracks {
@@ -1788,6 +1852,9 @@ func buildChartCard(g ChartGroup, s Snapshot, compact bool) (ChartCard, map[stri
 		item := map[string]any{"label": rd.Label, "value": rd.Value}
 		if rd.Zone != "" {
 			item["zone"] = rd.Zone
+		}
+		if rd.Outdoor {
+			item["outdoor"] = true
 		}
 		readoutsPayload = append(readoutsPayload, item)
 	}
@@ -1833,6 +1900,7 @@ func buildChartCard(g ChartGroup, s Snapshot, compact bool) (ChartCard, map[stri
 		Meaning:     meaning,
 		NoTranslate: isTechnicalLabel(title),
 		Overlay:     overlay,
+		OutdoorOnly: g.OutdoorOnly,
 		Compact:     compact,
 		Zone:        cardZone,
 		AriaLabel:   aria,
@@ -1881,12 +1949,13 @@ func chartAriaLabel(title, span string, readouts []Readout) string {
 func liveReadoutsFor(series []Series, span string, bands *Bands) []Readout {
 	rollup := span == "7d" || span == "30d"
 	var out []Readout
-	for _, ser := range series {
+	for idx, ser := range series {
+		isOut := ser.Class == "series-outdoor"
 		val := "—"
 		zone := ""
 		if n := len(ser.Points); n > 0 {
 			pt := ser.Points[n-1]
-			if bands != nil {
+			if bands != nil && idx == 0 && !isOut {
 				zone = ZoneOf(pt.V, bands)
 			}
 			if rollup && pt.Range {
@@ -1898,8 +1967,8 @@ func liveReadoutsFor(series []Series, span string, bands *Bands) []Readout {
 				}
 			}
 		}
-		nt := ser.Name == "PM2.5" || ser.Name == "PM10" || ser.Name == "PM1" || ser.Name == "HCHO" || ser.Name == "TVOC"
-		out = append(out, Readout{Label: ser.Name, Value: val, Zone: zone, NoTranslate: nt})
+		nt := isTechnicalLabel(ser.Name)
+		out = append(out, Readout{Label: ser.Name, Value: val, Zone: zone, Outdoor: isOut, NoTranslate: nt})
 	}
 	return out
 }
@@ -1912,13 +1981,40 @@ func cardStats(series []Series, overlay bool) []Stat {
 			pts = series[0].Points
 			unit = series[0].Unit
 		}
-		return summary(pts, unit)
+		stats := summary(pts, unit)
+		if len(series) > 1 && series[1].Class == "series-outdoor" && len(series[1].Points) > 0 {
+			stats = append(stats, Stat{Label: "Out", Value: compactRange(series[1].Points, series[1].Unit)})
+		}
+		return stats
 	}
 	out := make([]Stat, 0, len(series))
 	for _, ser := range series {
 		out = append(out, Stat{Label: ser.Name, Value: seriesRange(ser.Points, ser.Unit)})
 	}
 	return out
+}
+
+func compactRange(pts []Sample, unit string) string {
+	if len(pts) == 0 {
+		return "—"
+	}
+	minV, maxV := pts[0].V, pts[0].V
+	for _, p := range pts {
+		if p.V < minV {
+			minV = p.V
+		}
+		if p.V > maxV {
+			maxV = p.V
+		}
+	}
+	u := ""
+	if unit != "" {
+		u = " " + unit
+	}
+	if trim(minV) == trim(maxV) {
+		return trim(minV) + u
+	}
+	return trim(minV) + "–" + trim(maxV) + u
 }
 
 func seriesRange(pts []Sample, unit string) string {
@@ -2029,6 +2125,55 @@ func svgOne(proj []Pt, ser Series, fillID string, h float64) template.HTML {
 	var b strings.Builder
 	writeSVGOpen(&b, h, fillID, ser.Fill, seriesColorVar(ser.Class))
 	writeSeries(&b, proj, ser, fillID, "", h)
+	b.WriteString(`</svg>`)
+	return template.HTML(b.String())
+}
+
+func svgBandOverlay(series []Series, projs [][]Pt, fillID, strokeID string, h, minY, maxY float64, stops []GradStop, marks []ThresholdMark, twoSided bool) template.HTML {
+	var b strings.Builder
+	escFill := template.HTMLEscapeString(fillID)
+	escStroke := template.HTMLEscapeString(strokeID)
+	primaryFill := len(series) > 0 && series[0].Fill && !twoSided
+	fmt.Fprintf(&b, `<svg class="chart-svg" data-fill-id="%s" data-stroke-id="%s" viewBox="0 0 640 %.0f" preserveAspectRatio="none" aria-hidden="true">`, escFill, escStroke, h)
+	b.WriteString(`<defs>`)
+	fmt.Fprintf(&b, `<linearGradient id="%s" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="%.0f">`, escStroke, h)
+	for _, st := range stops {
+		fmt.Fprintf(&b, `<stop offset="%.2f%%" stop-color="%s"/>`, st.Offset*100, st.Color)
+	}
+	b.WriteString(`</linearGradient>`)
+	if primaryFill {
+		fmt.Fprintf(&b, `<linearGradient id="%s" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="%.0f">`, escFill, h)
+		for _, st := range stops {
+			op := 0.22*(1-st.Offset) + 0.02
+			fmt.Fprintf(&b, `<stop offset="%.2f%%" stop-color="%s" stop-opacity="%.3f"/>`, st.Offset*100, st.Color, op)
+		}
+		b.WriteString(`</linearGradient>`)
+	}
+	b.WriteString(`</defs>`)
+	for i := 0; i < 4; i++ {
+		y := 8 + (h-16)*float64(i)/3
+		fmt.Fprintf(&b, `<line class="grid" x1="0" y1="%s" x2="640" y2="%s"/>`, num(y), num(y))
+	}
+	if maxY > minY {
+		inner := h - 16
+		for _, m := range marks {
+			y := 8 + (maxY-m.Value)/(maxY-minY)*inner
+			fmt.Fprintf(&b, `<line class="threshold-line %s" x1="0" y1="%s" x2="640" y2="%s"/>`, template.HTMLEscapeString(m.Class), num(y), num(y))
+		}
+	}
+	for i, ser := range series {
+		if i >= len(projs) {
+			break
+		}
+		drawSer := ser
+		if i == 0 {
+			drawSer.Fill = primaryFill
+			writeSeries(&b, projs[i], drawSer, fillID, strokeID, h)
+		} else {
+			drawSer.Fill = false
+			writeSeries(&b, projs[i], drawSer, "", "", h)
+		}
+	}
 	b.WriteString(`</svg>`)
 	return template.HTML(b.String())
 }

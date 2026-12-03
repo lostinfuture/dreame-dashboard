@@ -63,6 +63,21 @@ func MetricMeaning(id, unit string) string {
 		return "Formaldehyde gas from furniture, paint, and building materials"
 	case "tvoc":
 		return "Organic vapours from cooking, cleaning products, and sprays"
+	case "out_aqi":
+		return "Outdoor US EPA Air Quality Index (lower is cleaner)"
+	case "out_o3":
+		return "Ground-level outdoor ozone from sunlight and urban emissions"
+	case "out_no2":
+		return "Outdoor nitrogen dioxide from traffic and fuel combustion"
+	case "out_dew":
+		if strings.Contains(strings.ToUpper(unit), "F") {
+			return "Outdoor moisture level (below 35 °F dries heated indoor air)"
+		}
+		return "Outdoor moisture level (below 2 °C dries heated indoor air)"
+	case "out_wind":
+		return "Surface wind speed dispersing outdoor particulates and gases"
+	case "out_precip":
+		return "Hourly outdoor rain and snowfall (washes dust from the air)"
 	default:
 		return ""
 	}
@@ -116,6 +131,32 @@ func BandsFor(id, unit string) *Bands {
 		return &Bands{
 			Warn: 200, High: 500, NormMin: 0, NormMax: 600, FloorZero: true,
 			Legend: "Good < 200 · Moderate 200–500 · High ≥ 500 µg/m³",
+		}
+	case "out_aqi":
+		return &Bands{
+			Warn: 50, High: 100, NormMin: 0, NormMax: 150, FloorZero: true,
+			Legend: "Good < 50 · Moderate 50–100 · Unhealthy ≥ 100 US AQI",
+		}
+	case "out_o3":
+		return &Bands{
+			Warn: 100, High: 160, NormMin: 0, NormMax: 180, FloorZero: true,
+			Legend: "Good < 100 · Moderate 100–160 · High ≥ 160 µg/m³",
+		}
+	case "out_no2":
+		return &Bands{
+			Warn: 40, High: 100, NormMin: 0, NormMax: 120, FloorZero: true,
+			Legend: "Good < 40 · Moderate 40–100 · High ≥ 100 µg/m³",
+		}
+	case "out_dew":
+		if strings.Contains(strings.ToUpper(unit), "F") {
+			return &Bands{
+				TwoSided: true, LowDanger: 25, LowWarn: 38, Warn: 61, High: 68, NormMin: 20, NormMax: 76,
+				Legend: "Comfortable 38–61 °F · Dry/Humid < 38 / 61–68 °F · Very dry/Muggy < 25 / ≥ 68 °F",
+			}
+		}
+		return &Bands{
+			TwoSided: true, LowDanger: -4, LowWarn: 3, Warn: 16, High: 20, NormMin: -6, NormMax: 24,
+			Legend: "Comfortable 3–16 °C · Dry/Humid < 3 / 16–20 °C · Very dry/Muggy < −4 / ≥ 20 °C",
 		}
 	default:
 		return nil

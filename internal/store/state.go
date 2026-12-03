@@ -63,11 +63,12 @@ type Overrides struct {
 	PollSeconds *int    `json:"poll_seconds,omitempty"`
 	TempUnit    *string `json:"temp_unit,omitempty"`
 	ReadOnly    *bool   `json:"read_only,omitempty"`
+	ShowOutdoor *bool   `json:"show_outdoor,omitempty"`
 }
 
 // HasAny reports whether the operator saved a runtime override.
 func (o Overrides) HasAny() bool {
-	return o.PollSeconds != nil || o.TempUnit != nil || o.ReadOnly != nil
+	return o.PollSeconds != nil || o.TempUnit != nil || o.ReadOnly != nil || o.ShowOutdoor != nil
 }
 
 // State is state.json.

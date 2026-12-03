@@ -28,8 +28,11 @@ func TestDefaults(t *testing.T) {
 	if cfg.BatchSize != 10 || cfg.RetentionDays != 90 || cfg.TempUnit != "C" || cfg.LogLevel != "info" {
 		t.Fatalf("%+v", cfg)
 	}
-	if cfg.ReadOnly || cfg.EnableMQTT || cfg.SendRLC || cfg.MQTTInsecureSkipVerify || cfg.HasPassword() {
+	if cfg.ReadOnly || cfg.EnableMQTT || cfg.SendRLC || cfg.MQTTInsecureSkipVerify || cfg.HasPassword() || cfg.WeatherCoords {
 		t.Fatal("flags")
+	}
+	if !cfg.WeatherEnabled {
+		t.Fatal("weather should default enabled")
 	}
 }
 
@@ -141,5 +144,27 @@ func TestCountryOverride(t *testing.T) {
 	}
 	if cfg.Country != "FR" {
 		t.Fatal(cfg.Country)
+	}
+}
+
+func TestWeatherConfig(t *testing.T) {
+	cfg, err := Load([]string{"DMD_WEATHER_ENABLED=false"})
+	if err != nil || cfg.WeatherEnabled {
+		t.Fatalf("cfg=%+v err=%v", cfg, err)
+	}
+	cfg, err = Load([]string{"DMD_WEATHER_LAT=43.6532", "DMD_WEATHER_LON=-79.3832"})
+	if err != nil || !cfg.WeatherCoords || cfg.WeatherLat != 43.6532 || cfg.WeatherLon != -79.3832 {
+		t.Fatalf("cfg=%+v err=%v", cfg, err)
+	}
+	for _, bad := range [][]string{
+		{"DMD_WEATHER_ENABLED=maybe"},
+		{"DMD_WEATHER_LAT=43.65"},
+		{"DMD_WEATHER_LON=-79.38"},
+		{"DMD_WEATHER_LAT=91", "DMD_WEATHER_LON=0"},
+		{"DMD_WEATHER_LAT=0", "DMD_WEATHER_LON=181"},
+	} {
+		if _, err := Load(bad); err == nil {
+			t.Fatalf("accepted %v", bad)
+		}
 	}
 }

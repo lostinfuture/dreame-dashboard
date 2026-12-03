@@ -15,18 +15,19 @@ import (
 )
 
 type fakeBackend struct {
-	phase      string
-	snap       Snapshot
-	sub        chan SSE
-	ctrl       func(ControlInput) error
-	logins     int
-	outs       int
-	polls      int
-	otaChecks  int
-	otaUpdates int
-	openais    int
-	analyze    func(AIRequest) (ai.Report, error)
-	cached     *ai.Report
+	phase        string
+	snap         Snapshot
+	sub          chan SSE
+	ctrl         func(ControlInput) error
+	logins       int
+	outs         int
+	polls        int
+	otaChecks    int
+	otaUpdates   int
+	openais      int
+	lastSettings SettingsForm
+	analyze      func(AIRequest) (ai.Report, error)
+	cached       *ai.Report
 }
 
 func (f *fakeBackend) Phase() string {
@@ -52,11 +53,14 @@ func (f *fakeBackend) Control(_ context.Context, in ControlInput) error {
 	}
 	return nil
 }
-func (f *fakeBackend) Poll(context.Context) error                   { f.polls++; return nil }
-func (f *fakeBackend) CheckOTA(context.Context) error               { f.otaChecks++; return nil }
-func (f *fakeBackend) StartOTAUpdate(context.Context) error         { f.otaUpdates++; return nil }
-func (f *fakeBackend) VerifyMap(context.Context) error              { return nil }
-func (f *fakeBackend) Settings(context.Context, SettingsForm) error { return nil }
+func (f *fakeBackend) Poll(context.Context) error           { f.polls++; return nil }
+func (f *fakeBackend) CheckOTA(context.Context) error       { f.otaChecks++; return nil }
+func (f *fakeBackend) StartOTAUpdate(context.Context) error { f.otaUpdates++; return nil }
+func (f *fakeBackend) VerifyMap(context.Context) error      { return nil }
+func (f *fakeBackend) Settings(_ context.Context, form SettingsForm) error {
+	f.lastSettings = form
+	return nil
+}
 func (f *fakeBackend) SaveOpenAI(context.Context, OpenAIForm) error { f.openais++; return nil }
 func (f *fakeBackend) Analyze(_ context.Context, req AIRequest) (ai.Report, error) {
 	if f.analyze != nil {
@@ -397,6 +401,21 @@ func TestOTARoutes(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/device#ota" || b.otaUpdates != 1 {
 		t.Fatalf("confirmed ota update status=%d loc=%q n=%d", res.StatusCode, res.Header.Get("Location"), b.otaUpdates)
+	}
+}
+
+func TestOutdoorSettingsRedirect(t *testing.T) {
+	b := &fakeBackend{}
+	srv := newTest(b)
+	defer srv.Close()
+
+	res, err := noFollow.Post(srv.URL+"/admin/settings", "application/x-www-form-urlencoded", strings.NewReader("token=tok&page=overview&span=24h&show_outdoor=true"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/?span=24h" || b.lastSettings.ShowOutdoor != "true" {
+		t.Fatalf("status=%d loc=%q form=%+v", res.StatusCode, res.Header.Get("Location"), b.lastSettings)
 	}
 }
 

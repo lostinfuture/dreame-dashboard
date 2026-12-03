@@ -37,10 +37,11 @@ type ControlInput struct {
 
 // SettingsForm is one /admin/settings post. Empty fields are left unchanged.
 type SettingsForm struct {
-	Poll     string
-	TempUnit string
-	ReadOnly string
-	Reset    bool
+	Poll        string
+	TempUnit    string
+	ReadOnly    string
+	ShowOutdoor string
+	Reset       bool
 }
 
 // OpenAIForm is one /admin/openai post.
@@ -372,9 +373,14 @@ func (s *Server) verify(w http.ResponseWriter, r *http.Request) {
 func (s *Server) settings(w http.ResponseWriter, r *http.Request) {
 	_ = s.Backend.Settings(r.Context(), SettingsForm{
 		Poll: r.FormValue("poll"), TempUnit: r.FormValue("temp_unit"),
-		ReadOnly: r.FormValue("read_only"), Reset: r.FormValue("reset") == "1",
+		ReadOnly: r.FormValue("read_only"), ShowOutdoor: r.FormValue("show_outdoor"),
+		Reset: r.FormValue("reset") == "1",
 	})
-	http.Redirect(w, r, "/device", http.StatusSeeOther)
+	target := "/device"
+	if r.FormValue("page") == "overview" {
+		target = overviewBack(r)
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
 func (s *Server) openai(w http.ResponseWriter, r *http.Request) {

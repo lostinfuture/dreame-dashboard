@@ -42,6 +42,10 @@ type Config struct {
 	OpenAIKeyFile          string
 	OpenAIKey              string
 	OpenAIModel            string
+	WeatherEnabled         bool
+	WeatherCoords          bool
+	WeatherLat             float64
+	WeatherLon             float64
 	LogLevel               string
 }
 
@@ -58,6 +62,7 @@ var known = map[string]bool{
 	"DMD_SEND_RLC": true, "DMD_RETENTION_DAYS": true, "DMD_TEMP_UNIT": true,
 	"DMD_BASIC_USER": true, "DMD_BASIC_PASSWORD_FILE": true,
 	"DMD_OPENAI_API_KEY_FILE": true, "DMD_OPENAI_MODEL": true,
+	"DMD_WEATHER_ENABLED": true, "DMD_WEATHER_LAT": true, "DMD_WEATHER_LON": true,
 	"DMD_LOG_LEVEL": true,
 }
 
@@ -86,6 +91,7 @@ func Load(environ []string) (Config, error) {
 		BatchSize:        10,
 		RetentionDays:    90,
 		TempUnit:         "C",
+		WeatherEnabled:   true,
 		LogLevel:         "info",
 	}
 	if v, ok := m["TZ"]; ok && v != "" {
@@ -251,6 +257,31 @@ func Load(environ []string) (Config, error) {
 	}
 	if v, ok := m["DMD_OPENAI_MODEL"]; ok && v != "" {
 		cfg.OpenAIModel = v
+	}
+	if v, ok := m["DMD_WEATHER_ENABLED"]; ok {
+		b, err := parseBool(v)
+		if err != nil {
+			return Config{}, errors.New("DMD_WEATHER_ENABLED")
+		}
+		cfg.WeatherEnabled = b
+	}
+	latRaw, latSet := m["DMD_WEATHER_LAT"]
+	lonRaw, lonSet := m["DMD_WEATHER_LON"]
+	if latSet != lonSet || (latSet && (strings.TrimSpace(latRaw) == "" || strings.TrimSpace(lonRaw) == "")) {
+		return Config{}, errors.New("DMD_WEATHER_LAT and DMD_WEATHER_LON must both be set")
+	}
+	if latSet {
+		lat, err := strconv.ParseFloat(strings.TrimSpace(latRaw), 64)
+		if err != nil || !(lat >= -90 && lat <= 90) {
+			return Config{}, errors.New("DMD_WEATHER_LAT")
+		}
+		lon, err := strconv.ParseFloat(strings.TrimSpace(lonRaw), 64)
+		if err != nil || !(lon >= -180 && lon <= 180) {
+			return Config{}, errors.New("DMD_WEATHER_LON")
+		}
+		cfg.WeatherCoords = true
+		cfg.WeatherLat = lat
+		cfg.WeatherLon = lon
 	}
 	if v, ok := m["DMD_LOG_LEVEL"]; ok {
 		if v != "info" && v != "debug" {

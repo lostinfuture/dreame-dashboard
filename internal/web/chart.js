@@ -54,6 +54,18 @@
     return { minT: minT, maxT: maxT, minY: minY, maxY: maxY };
   }
 
+  function boundsWithFloor(points, floorZero) {
+    var b = bounds(points);
+    if (!floorZero) return b;
+    var rawMax = points[0].v;
+    for (var i = 0; i < points.length; i++) {
+      if (points[i].v > rawMax) rawMax = points[i].v;
+    }
+    b.minY = 0;
+    b.maxY = niceTop(Math.max(rawMax * 1.1, 1));
+    return b;
+  }
+
   function bandBounds(points, bands) {
     if (!points || !points.length) {
       var def = defaultBandRange(bands);
@@ -362,11 +374,12 @@
       });
     }
 
-    seriesList.forEach(function (ser) {
+    seriesList.forEach(function (ser, idx) {
+      var useBand = !!strokeId && idx === 0;
       split(ser.pts).forEach(function (run) {
         var d = pathOf(run);
         if (!d) return;
-        if (ser.fill && fillId && run.length >= 2) {
+        if (ser.fill && fillId && run.length >= 2 && idx === 0) {
           var area = ns("path");
           area.setAttribute("class", "area");
           area.setAttribute("fill", "url(#" + fillId + ")");
@@ -374,7 +387,7 @@
           svg.appendChild(area);
         }
         var path = ns("path");
-        if (strokeId) {
+        if (useBand) {
           path.setAttribute("class", "series series-band");
           path.setAttribute("stroke", "url(#" + strokeId + ")");
         } else {
@@ -529,7 +542,7 @@
     var ser0 = series[0] || { name: d.title || "", unit: d.unit || "", class: "series-a", fill: true, points: [] };
     var all = [];
     series.forEach(function (ser) { (ser.points || []).forEach(function (p) { all.push(p); }); });
-    var box = bands ? bandBounds(all, bands) : (all.length ? bounds(all) : { minT: 0, maxT: 1, minY: 0, maxY: 1 });
+    var box = bands ? bandBounds(all, bands) : (all.length ? boundsWithFloor(all, !!ser0.floor_zero) : { minT: 0, maxT: 1, minY: 0, maxY: 1 });
 
     measureZoom();
     var w = zoomState.rect.width;
@@ -550,11 +563,11 @@
     zoomState.maxT = box.maxT;
     zoomState.series = [];
 
-    var painted = series.map(function (ser) {
+    var painted = series.map(function (ser, idx) {
       var raw = ser.points || [];
       var pts = project(raw, w, h, box, 12);
-      zoomState.series.push({ name: ser.name, unit: ser.unit, className: ser.class || "series-a", pts: pts, raw: raw });
-      return { fill: !!ser.fill && !(bands && bands.two_sided), className: ser.class || "series-a", pts: pts };
+      zoomState.series.push({ name: ser.name, unit: ser.unit, className: ser.class || "series-a", outdoor: ser.class === "series-outdoor", pts: pts, raw: raw });
+      return { fill: idx === 0 && !!ser.fill && !(bands && bands.two_sided), className: ser.class || "series-a", pts: pts };
     });
     paint(zoomSvg, painted, w, h, "fill-zoom", bands ? "stroke-zoom" : "", bands ? { bands: bands, minY: box.minY, maxY: box.maxY, pad: 12, minTagGap: 14 } : null);
 
@@ -569,9 +582,16 @@
       zoomEmpty.hidden = !d.empty;
     }
     syncTextList(zoomY, yTicksBounds(box.minY, box.maxY, 5));
-    syncTextList(zoomX, xTicksN(ser0.points || [], d.span, 6));
+    var xSource = (ser0.points && ser0.points.length) ? ser0.points : (series[1] && series[1].points) || [];
+    syncTextList(zoomX, xTicksN(xSource, d.span, 6));
 
-    var rd = (d.readouts && d.readouts[0] && d.readouts[0].value) || "—";
+    var rdParts = [];
+    if (Array.isArray(d.readouts) && d.readouts.length) {
+      d.readouts.forEach(function (item, idx) {
+        rdParts.push(item.outdoor || idx > 0 ? "Out " + item.value : item.value);
+      });
+    }
+    var rd = rdParts.length ? rdParts.join(" · ") : "—";
     var rawPts = ser0.points || [];
     var liveZone = d.zone || (bands && rawPts.length ? zoneOf(rawPts[rawPts.length - 1].v, bands) : "");
     zoomState.liveLabel = rd;
@@ -608,13 +628,17 @@
     var texts = [];
     var activeZone = bands ? "muted" : "";
     zoomState.series.forEach(function (ser, idx) {
+      var prefix = ser.outdoor ? "Out " : "";
       if (inGap(ser.raw, t)) {
-        texts.push("—");
+        texts.push(prefix + "—");
         return;
       }
       var pt = nearestRaw(ser.pts, t);
-      if (!pt) return;
-      texts.push(valueText(ser, pt, d.span));
+      if (!pt) {
+        texts.push(prefix + "—");
+        return;
+      }
+      texts.push(prefix + valueText(ser, pt, d.span));
       if (idx === 0) {
         if (bands) activeZone = zoneOf(pt.v, bands);
         var guide = ns("line");
@@ -778,7 +802,7 @@
           var el = card.querySelector('.chart-readout [data-readout="' + item.label + '"]');
           if (el) {
             el.textContent = item.value;
-            setZoneVisual(null, el, z);
+            if (!item.outdoor && i === 0) setZoneVisual(null, el, z);
           }
         });
       } else {
@@ -805,14 +829,24 @@
 
       if (overlay && cache.svgs[0]) {
         var info = cache.svgs[0];
+        var trackNodesOv = card.querySelectorAll(".track .track-y");
         info.svg.setAttribute("viewBox", "0 0 " + info.width + " " + info.height);
-        var painted = series.map(function (ser) {
+        var scaleOv = bands ? bandBounds(all, bands) : box;
+        var painted = series.map(function (ser, idx) {
           var raw = ser.points || [];
-          var pts = project(raw, info.width, info.height, box);
-          cache.series.push({ name: ser.name, unit: ser.unit, className: ser.class || "series-a", pts: pts, raw: raw });
-          return { fill: !!ser.fill, className: ser.class || "series-a", pts: pts };
+          var pts = project(raw, info.width, info.height, scaleOv);
+          cache.series.push({ name: ser.name, unit: ser.unit, className: ser.class || "series-a", outdoor: ser.class === "series-outdoor", pts: pts, raw: raw });
+          return { fill: idx === 0 && !!ser.fill && !(bands && bands.two_sided), className: ser.class || "series-a", pts: pts };
         });
-        paint(info.svg, painted, info.width, info.height, info.fillId, "", null);
+        if (bands) {
+          var ser0 = series[0] || {};
+          updateBandGradients(info.svg, info.strokeId, info.fillId, scaleOv.minY, scaleOv.maxY, info.height, 8, bands, dotColor(ser0.class));
+          paint(info.svg, painted, info.width, info.height, info.fillId, info.strokeId, { bands: bands, minY: scaleOv.minY, maxY: scaleOv.maxY, pad: 8, minTagGap: 15 });
+          var tickCountOv = data.compact ? 3 : 4;
+          if (trackNodesOv[0]) syncTextList(trackNodesOv[0], yTicksBounds(scaleOv.minY, scaleOv.maxY, tickCountOv));
+        } else {
+          paint(info.svg, painted, info.width, info.height, info.fillId, "", null);
+        }
       } else {
         var trackNodes = card.querySelectorAll(".track .track-y");
         cache.svgs.forEach(function (info, index) {
@@ -820,17 +854,18 @@
           var ser = series[index];
           if (!ser) return;
           var raw = ser.points || [];
-          var own = bands ? bandBounds(raw, bands) : (raw.length ? bounds(raw) : box);
+          var own = bands ? bandBounds(raw, bands) : (raw.length ? boundsWithFloor(raw, !!ser.floor_zero) : box);
           var scale = { minT: box.minT, maxT: box.maxT, minY: own.minY, maxY: own.maxY };
           var pts = project(raw, info.width, info.height, scale);
           cache.series.push({ name: ser.name, unit: ser.unit, className: ser.class || "series-a", pts: pts, raw: raw });
+          var tickCount = (data.compact || cache.svgs.length > 1) ? 3 : 4;
           if (bands) {
             updateBandGradients(info.svg, info.strokeId, info.fillId, scale.minY, scale.maxY, info.height, 8, bands, dotColor(ser.class));
             paint(info.svg, [{ fill: !!ser.fill && !bands.two_sided, className: ser.class || "series-a", pts: pts }], info.width, info.height, info.fillId, info.strokeId, { bands: bands, minY: scale.minY, maxY: scale.maxY, pad: 8, minTagGap: 15 });
-            var tickCount = (data.compact || cache.svgs.length > 1) ? 3 : 4;
             if (trackNodes[index]) syncTextList(trackNodes[index], yTicksBounds(scale.minY, scale.maxY, tickCount));
           } else {
             paint(info.svg, [{ fill: !!ser.fill, className: ser.class || "series-a", pts: pts }], info.width, info.height, info.fillId, "", null);
+            if (ser.floor_zero && trackNodes[index]) syncTextList(trackNodes[index], yTicksBounds(scale.minY, scale.maxY, tickCount));
           }
         });
       }
@@ -845,16 +880,17 @@
       (data.series || []).forEach(function (ser, idx) {
         var el = card.querySelector('.chart-readout [data-readout="' + ser.name + '"]');
         if (!el) return;
+        var isOutdoor = ser.class === "series-outdoor";
         if (inGap(ser.points || [], t)) {
           el.textContent = "—";
-          if (bands) setZoneVisual(null, el, "muted");
+          if (bands && !isOutdoor && idx === 0) setZoneVisual(null, el, "muted");
           return;
         }
         var pt = nearestRaw(ser.points || [], t);
         el.textContent = valueText(ser, pt, data.span);
-        if (bands) {
+        if (bands && !isOutdoor && idx === 0) {
           var z = pt ? zoneOf(pt.v, bands) : "muted";
-          if (idx === 0) firstZone = z;
+          firstZone = z;
           setZoneVisual(null, el, z);
         }
       });
@@ -901,7 +937,7 @@
         var el = card.querySelector('.chart-readout [data-readout="' + name + '"]');
         if (el) {
           el.textContent = liveText[name];
-          setZoneVisual(null, el, liveZone[name] || "");
+          if (!el.classList.contains("val-out")) setZoneVisual(null, el, liveZone[name] || "");
         }
       });
       setZoneVisual(zoneDot, null, cardLiveZone);

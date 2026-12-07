@@ -14,7 +14,7 @@ RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" \
     go build -trimpath -ldflags "-s -w -X main.version=${SUPERVISOR_VERSION}" \
     -o /out/dmd ./cmd/dmd
 
-FROM alpine:3.24
+FROM alpine:3.25
 ARG SUPERVISOR_VERSION
 RUN apk upgrade --no-cache \
     && apk add --no-cache ca-certificates tzdata \
